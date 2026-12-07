@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D & AR Банка Pepsi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    canvas { display: block; touch-action: none; }
+    #ar-button {
+      position: fixed !important;
+      bottom: 20px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+      width: auto !important;
+      padding: 12px 26px !important;
+      border-radius: 9999px !important;
+      background: #0f172a !important;
+      color: #ffffff !important;
+      font-weight: 600 !important;
+      font-size: 14px !important;
+      border: none !important;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25) !important;
+      cursor: pointer !important;
+      z-index: 50 !important;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+
+  <!-- Верхняя панель -->
+  <header class="fixed top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="bg-white/90 backdrop-blur-md border border-slate-200 px-4 py-2.5 rounded-2xl shadow-sm pointer-events-auto">
+      <h1 class="text-sm font-bold text-slate-900">Банка Pepsi • HD 3D / WebAR</h1>
+      <p class="text-xs text-slate-500">Вращайте сцену, настраивайте конденсат, масштаб и запуск в AR</p>
+    </div>
+
+    <div class="flex gap-2 pointer-events-auto">
+      <button id="btn-reset" class="bg-white/90 hover:bg-white border border-slate-200 text-slate-700 text-xs font-medium px-3.5 py-2 rounded-xl shadow-sm transition">
+        Сброс вида
+      </button>
+    </div>
+  </header>
+
+  <!-- Панель управления -->
+  <aside class="fixed top-20 left-4 z-20 w-64 bg-white/90 backdrop-blur-md border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+    <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Параметры банки</div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Масштаб</span>
+        <span id="val-scale">1.00x</span>
+      </div>
+      <input id="ctrl-scale" type="range" min="0.4" max="2.2" step="0.02" value="1.0" class="w-full accent-slate-900">
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Поворот (Y)</span>
+        <span id="val-rot">0°</span>
+      </div>
+      <input id="ctrl-rot" type="range" min="-180" max="180" step="1" value="0" class="w-full accent-slate-900">
+    </div>
+
+    <div>
+      <div class="flex justify-between text-xs text-slate-600 mb-1">
+        <span>Конденсат / капли</span>
+        <span id="val-cond">45%</span>
+      </div>
+      <input id="ctrl-cond" type="range" min="0" max="1" step="0.02" value="0.45" class="w-full accent-sky-600">
+    </div>
+
+    <div class="pt-2 border-t border-slate-200">
+      <label class="flex items-center justify-between text-xs text-slate-600 cursor-pointer">
+        <span>Плавное вращение</span>
+        <input id="auto-spin" type="checkbox" class="accent-slate-900 w-4 h-4">
+      </label>
+    </div>
+  </aside>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    // 1. Сцена, камера, рендерер
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf8fafc);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.02, 50);
+    camera.position.set(0.22, 0.24, 0.48);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    // Студийное окружение для металлических бликов алюминия
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    // Кнопка WebXR AR
+    const arButton = ARButton.createButton(renderer, {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: document.body }
+    });
+    arButton.id = 'ar-button';
+    document.body.appendChild(arButton);
+
+    // 2. Свет и тень
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    keyLight.position.set(0.6, 1.2, 0.8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0004;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.7);
+    rimLight.position.set(-0.7, 0.6, -0.6);
+    scene.add(rimLight);
+
+    // 3. Генератор текстуры этикетки в стиле Pepsi (синий + красный + белая волна + надпись PEPSI)
+    function createPepsiLabelTexture() {
+      const w = 2048;
+      const h = 1024;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+
+      // Основной глубокий синий фон
+      ctx.fillStyle = '#004b93';
+      ctx.fillRect(0, 0, w, h);
+
+      // Красная нижняя волна
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(0, h * 0.66);
+      ctx.bezierCurveTo(w * 0.28, h * 0.54, w * 0.58, h * 0.82, w, h * 0.62);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = '#e32934';
+      ctx.fill();
+
+      // Белая разделительная волна между синим и красным
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.66);
+      ctx.bezierCurveTo(w * 0.28, h * 0.54, w * 0.58, h * 0.82, w, h * 0.62);
+      ctx.lineTo(w, h * 0.67);
+      ctx.bezierCurveTo(w * 0.58, h * 0.87, w * 0.28, h * 0.59, 0, h * 0.71);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      // Круглый глобус-логотип по центру лицевой части (u = 0.5)
+      const cx = w * 0.5;
+      const cy = h * 0.36;
+      const radius = 145;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.fillStyle = '#005cb4';
+      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+
+      ctx.beginPath();
+      ctx.moveTo(cx - radius, cy + radius);
+      ctx.lineTo(cx - radius, cy - radius * 0.15);
+      ctx.quadraticCurveTo(cx, cy - radius * 0.65, cx + radius, cy + radius * 0.15);
+      ctx.lineTo(cx + radius, cy + radius);
+      ctx.closePath();
+      ctx.fillStyle = '#e32934';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(cx - radius, cy - radius * 0.15);
+      ctx.quadraticCurveTo(cx, cy - radius * 0.65, cx + radius, cy + radius * 0.15);
+      ctx.lineTo(cx + radius, cy + radius * 0.28);
+      ctx.quadraticCurveTo(cx, cy - radius * 0.52, cx - radius, cy - radius * 0.02);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+
+      // Тонкий белый ободок логотипа
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      // Текст PEPSI под логотипом
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 112px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PEPSI', cx, cy + radius + 76);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      return tex;
+    }
+
+    // 4. Сетка привязки и плоскость тени
+    const gridHelper = new THREE.GridHelper(1.2, 24, 0x94a3b8, 0xe2e8f0);
+    scene.add(gridHelper);
+
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 1.5),
+      new THREE.ShadowMaterial({ opacity: 0.18 })
+    );
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = 0.0005;
+    shadowPlane.receiveShadow = true;
+    scene.add(shadowPlane);
+
+    // 5. Группа банки (реальный масштаб ~11.5 см высотой, диаметр ~6.6 см)
+    const canRoot = new THREE.Group();
+    scene.add(canRoot);
+
+    const canBodyGroup = new THREE.Group();
+    canRoot.add(canBodyGroup);
+
+    // Профиль банки через LatheGeometry (от дна y=0 до верхнего ободка y=0.115)
+    const canProfile = [
+      new THREE.Vector2(0.0001, 0.000),
+      new THREE.Vector2(0.028, 0.000),
+      new THREE.Vector2(0.032, 0.004),
+      new THREE.Vector2(0.033, 0.010),
+      new THREE.Vector2(0.033, 0.098),
+      new THREE.Vector2(0.0275, 0.109),
+      new THREE.Vector2(0.0285, 0.113),
+      new THREE.Vector2(0.0265, 0.115),
+      new THREE.Vector2(0.0001, 0.115)
+    ];
+
+    const canGeo = new THREE.LatheGeometry(canProfile, 96);
+    // Смещаем UV по оси Y, чтобы этикетка ложилась на цилиндрическую часть
+    const posAttr = canGeo.attributes.position;
+    const uvAttr = canGeo.attributes.uv;
+    for (let i = 0; i < posAttr.count; i++) {
+      const y = posAttr.getY(i);
+      const u = uvAttr.getX(i);
+      const v = THREE.MathUtils.clamp((y - 0.012) / (0.096 - 0.012), 0, 1);
+      uvAttr.setXY(i, u, v);
+    }
+
+    const labelTexture = createPepsiLabelTexture();
+    const canMat = new THREE.MeshPhysicalMaterial({
+      map: labelTexture,
+      metalness: 0.35,
+      roughness: 0.22,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12
+    });
+
+    const canMesh = new THREE.Mesh(canGeo, canMat);
+    canMesh.castShadow = true;
+    canMesh.receiveShadow = true;
+    // Поворачиваем так, чтобы логотип смотрел прямо на камеру
+    canMesh.rotation.y = -Math.PI / 2;
+    canBodyGroup.add(canMesh);
+
+    // Алюминиевая крышка и ключ открывания (pull tab)
+    const alumMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe2ea,
+      metalness: 0.92,
+      roughness: 0.18
+    });
+
+    const lidRim = new THREE.Mesh(new THREE.TorusGeometry(0.0265, 0.0016, 16, 64), alumMat);
+    lidRim.rotation.x = Math.PI / 2;
+    lidRim.position.y = 0.1145;
+    canBodyGroup.add(lidRim);
+
+    const pullTab = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.0012, 0.018), alumMat);
+    pullTab.position.set(0, 0.1162, -0.005);
+    canBodyGroup.add(pullTab);
+
+    // Капли конденсата (InstancedMesh для высокой производительности)
+    const dropGeo = new THREE.SphereGeometry(0.0014, 10, 10);
+    dropGeo.scale(1.0, 1.35, 0.65);
+    const dropMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.05,
+      metalness: 0.0,
+      transmission: 0.85,
+      transparent: true,
+      opacity: 0.78,
+      ior: 1.333
+    });
+
+    const dropCount = 360;
+    const droplets = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+    const dummy = new THREE.Object3D();
+    const dropSeeds = [];
+
+    for (let i = 0; i < dropCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const y = 0.015 + Math.random() * 0.082;
+      const r = 0.0334;
+      const s = 0.55 + Math.random() * 1.1;
+      dropSeeds.push({ angle, y, r, s, speed: 0.0004 + Math.random() * 0.0008 });
+
+      dummy.position.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+      dummy.rotation.set(0, -angle + Math.PI / 2, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      droplets.setMatrixAt(i, dummy.matrix);
+    }
+    droplets.count = Math.floor(dropCount * 0.45);
+    canBodyGroup.add(droplets);
+
+    // 6. Камера и элементы управления
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.06, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 0.16;
+    controls.maxDistance = 1.6;
+    controls.update();
+
+    const ctrlScale = document.getElementById('ctrl-scale');
+    const ctrlRot = document.getElementById('ctrl-rot');
+    const ctrlCond = document.getElementById('ctrl-cond');
+    const autoSpin = document.getElementById('auto-spin');
+
+    function updateCanTransform() {
+      const s = parseFloat(ctrlScale.value);
+      const rotDeg = parseFloat(ctrlRot.value);
+      const cond = parseFloat(ctrlCond.value);
+
+      canRoot.scale.setScalar(s);
+      canRoot.rotation.y = THREE.MathUtils.degToRad(rotDeg);
+      droplets.visible = cond > 0.01;
+      droplets.count = Math.floor(dropCount * cond);
+
+      document.getElementById('val-scale').textContent = `${s.toFixed(2)}x`;
+      document.getElementById('val-rot').textContent = `${rotDeg}°`;
+      document.getElementById('val-cond').textContent = `${Math.round(cond * 100)}%`;
+    }
+
+    [ctrlScale, ctrlRot, ctrlCond].forEach(el => el.addEventListener('input', updateCanTransform));
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      ctrlScale.value = 1.0;
+      ctrlRot.value = 0;
+      ctrlCond.value = 0.45;
+      updateCanTransform();
+      camera.position.set(0.22, 0.24, 0.48);
+      controls.target.set(0, 0.06, 0);
+      controls.update();
+    });
+
+    // 7. WebXR Hit-Test для размещения банки на поверхности в AR
+    let hitTestSource = null;
+    let hitTestSourceRequested = false;
+
+    const reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.035, 0.048, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
+    );
+    reticle.matrixAutoUpdate = false;
+    reticle.visible = false;
+    scene.add(reticle);
+
+    const controller = renderer.xr.getController(0);
+    controller.addEventListener('select', () => {
+      if (reticle.visible) {
+        canRoot.position.setFromMatrixPosition(reticle.matrix);
+        canRoot.scale.setScalar(1.2);
+      }
+    });
+    scene.add(controller);
+
+    renderer.xr.addEventListener('sessionstart', () => {
+      scene.background = null;
+      gridHelper.visible = false;
+      shadowPlane.visible = false;
+      canRoot.position.set(0, -0.15, -0.55);
+      canRoot.scale.setScalar(1.2);
+    });
+
+    renderer.xr.addEventListener('sessionend', () => {
+      scene.background = new THREE.Color(0xf8fafc);
+      gridHelper.visible = true;
+      shadowPlane.visible = true;
+      reticle.visible = false;
+      hitTestSourceRequested = false;
+      hitTestSource = null;
+      canRoot.position.set(0, 0, 0);
+      canRoot.scale.setScalar(1.0);
+    });
+
+    // 8. Анимационный цикл
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop((timestamp, frame) => {
+      const dt = clock.getDelta();
+
+      if (autoSpin.checked) {
+        const nextDeg = ((parseFloat(ctrlRot.value) + dt * 35 + 180) % 360) - 180;
+        ctrlRot.value = nextDeg.toFixed(0);
+        canRoot.rotation.y = THREE.MathUtils.degToRad(nextDeg);
+        document.getElementById('val-rot').textContent = `${Math.round(nextDeg)}°`;
+      }
+
+      // Медленное сползание капель конденсата вниз по стенке
+      if (droplets.visible) {
+        for (let i = 0; i < droplets.count; i++) {
+          const item = dropSeeds[i];
+          item.y -= item.speed * dt * 60;
+          if (item.y < 0.015) item.y = 0.095;
+          dummy.position.set(Math.cos(item.angle) * item.r, item.y, Math.sin(item.angle) * item.r);
+          dummy.rotation.set(0, -item.angle + Math.PI / 2, 0);
+          dummy.scale.setScalar(item.s);
+          dummy.updateMatrix();
+          droplets.setMatrixAt(i, dummy.matrix);
+        }
+        droplets.instanceMatrix.needsUpdate = true;
+      }
+
+      if (frame) {
+        const referenceSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!hitTestSourceRequested) {
+          session.requestReferenceSpace('viewer').then((viewerSpace) => {
+            session.requestHitTestSource({ space: viewerSpace }).then((source) => {
+              hitTestSource = source;
+            });
+          });
+          session.addEventListener('end', () => {
+            hitTestSourceRequested = false;
+            hitTestSource = null;
+          });
+          hitTestSourceRequested = true;
+        }
+
+        if (hitTestSource) {
+          const hitTestResults = frame.getHitTestResults(hitTestSource);
+          if (hitTestResults.length > 0) {
+            reticle.visible = true;
+            reticle.matrix.fromArray(hitTestResults[0].getPose(referenceSpace).transform.matrix);
+          } else {
+            reticle.visible = false;
+          }
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
